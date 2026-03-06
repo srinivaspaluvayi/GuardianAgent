@@ -1,9 +1,12 @@
 """Evaluates an action against JSON/DSL rules. Returns allowed/denied/unknown. No LLM, no I/O."""
 import fnmatch
+import logging
 import re
 from typing import Any
 
 from app.models import Action
+
+logger = logging.getLogger(__name__)
 
 PolicyDecision = str  # "allowed" | "denied" | "unknown"
 
@@ -32,11 +35,13 @@ def evaluate(action: Action, rules: list[dict[str, Any]]) -> PolicyDecision:
             continue
         # match action_type
         if "action_type" in match_spec:
-            if not _matches_pattern(match_spec["action_type"], action.type):
+            pattern = match_spec.get("action_type")
+            if pattern is not None and not _matches_pattern(str(pattern), action.type):
                 continue
         # match resource
         if "resource_pattern" in match_spec:
-            if not _matches_pattern(match_spec["resource_pattern"], action.resource or ""):
+            pattern = match_spec.get("resource_pattern")
+            if pattern is not None and not _matches_pattern(str(pattern), action.resource or ""):
                 continue
         # optional payload_conditions: simple key presence or value match
         if "payload_conditions" in match_spec:
@@ -48,5 +53,7 @@ def evaluate(action: Action, rules: list[dict[str, Any]]) -> PolicyDecision:
                 else:
                     return "allowed" if effect == "allow" else "denied"
             continue
+        logger.debug("policy match action_type=%s resource=%s effect=%s", action.type, action.resource, effect)
         return "allowed" if effect == "allow" else "denied"
+    logger.debug("policy no match action_type=%s resource=%s -> unknown", action.type, action.resource)
     return "unknown"

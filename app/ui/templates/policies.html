@@ -236,6 +236,30 @@
       color: #fecaca;
       font-size: 0.8rem;
     }
+
+    .nav {
+      margin-top: 0.75rem;
+      display: flex;
+      gap: 0.75rem;
+      font-size: 0.8rem;
+    }
+
+    .nav-link {
+      color: #9ca3af;
+      text-decoration: none;
+      padding: 0.2rem 0.7rem;
+      border-radius: 999px;
+    }
+
+    .nav-link:hover {
+      background: #020617;
+      color: #e5e7eb;
+    }
+
+    .nav-link-active {
+      background: #0f172a;
+      color: #e5e7eb;
+    }
   </style>
 </head>
 <body>
@@ -245,6 +269,11 @@
         <h1>Guardian – Policies</h1>
         <div class="subtitle">
           Create simple allow/deny rule sets and see what is currently active in MongoDB.
+        </div>
+        <div class="nav">
+          <a href="/ui/evaluate" class="nav-link {% if request.url.path == '/ui/evaluate' %}nav-link-active{% endif %}">Evaluate</a>
+          <a href="/ui/policies" class="nav-link {% if request.url.path == '/ui/policies' %}nav-link-active{% endif %}">Policies</a>
+          <a href="/ui/approvals" class="nav-link {% if request.url.path == '/ui/approvals' %}nav-link-active{% endif %}">Approvals</a>
         </div>
       </div>
 

@@ -1,5 +1,6 @@
 """Calls LLM with action + context; returns risk score and decision (allow/block/needs_approval/rewrite)."""
 import json
+import logging
 from typing import Any
 
 from openai import AsyncOpenAI
@@ -14,6 +15,8 @@ SCORER_SYSTEM = """You are a risk scorer for agent actions. Given an action (typ
 - "reason": short explanation
 
 Rules: Block or needs_approval for sensitive paths (/etc/, .env, keys), external sends, PII. Allow only clearly safe actions. Use rewrite when the action can be made safe by redacting or restricting."""
+
+logger = logging.getLogger(__name__)
 
 
 async def score_action(action: Action) -> tuple[float, str, str]:
@@ -53,6 +56,8 @@ async def score_action(action: Action) -> tuple[float, str, str]:
             decision = "allow"
         reason = str(data.get("reason", ""))[:500]
         return score, decision, reason
-    except Exception as e:
-        # On error, default to needs_approval so we don't allow blindly
-        return 0.8, "needs_approval", f"scorer error: {e!s}"[:200]
+    except Exception:
+        # On error, default to needs_approval so we don't allow blindly.
+        # Log full details server-side but keep client-facing message generic.
+        logger.exception("Error while scoring action")
+        return 0.8, "needs_approval", "LLM scoring failed"

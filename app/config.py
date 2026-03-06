@@ -16,5 +16,9 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
 
+    # Logging (file-based)
+    log_level: str = "INFO"
+    log_file: str = "logs/guardian.log"
+
 
 settings = Settings()
