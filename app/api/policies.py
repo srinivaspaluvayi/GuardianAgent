@@ -1,4 +1,5 @@
 """FastAPI CRUD for policy rules (MongoDB)."""
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
@@ -6,6 +7,7 @@ from fastapi import APIRouter, Depends
 from app.db import POLICIES_COLLECTION, get_db
 from app.models import PolicyCreate, PolicyResponse
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/policies", tags=["policies"])
 
 
@@ -24,6 +26,7 @@ def _doc_to_policy_response(doc: dict) -> PolicyResponse:
 async def list_policies(db=Depends(get_db)):
     cursor = db[POLICIES_COLLECTION].find({}).sort("_id", 1)
     docs = await cursor.to_list(length=None)
+    logger.debug("list_policies count=%d", len(docs))
     return [_doc_to_policy_response(d) for d in docs]
 
 
@@ -39,4 +42,5 @@ async def create_policy(body: PolicyCreate, db=Depends(get_db)):
     }
     result = await db[POLICIES_COLLECTION].insert_one(doc)
     doc["_id"] = result.inserted_id
+    logger.info("create_policy name=%s id=%s", body.name, result.inserted_id)
     return _doc_to_policy_response(doc)

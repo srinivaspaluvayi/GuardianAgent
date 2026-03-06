@@ -1,4 +1,5 @@
 """FastAPI: list pending approvals, approve/deny by id (MongoDB)."""
+import logging
 from datetime import datetime, timezone
 
 from bson import ObjectId
@@ -9,6 +10,7 @@ from pymongo import ReturnDocument
 from app.db import APPROVALS_COLLECTION, get_db
 from app.models import ApprovalResponse, ApproveDenyBody
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["approvals"])
 
 
@@ -45,6 +47,7 @@ async def list_approvals(
     query = {} if status is None else {"status": status}
     cursor = db[APPROVALS_COLLECTION].find(query).sort("created_at", -1)
     docs = await cursor.to_list(length=None)
+    logger.debug("list_approvals status=%s count=%d", status, len(docs))
     return [_doc_to_approval_response(d) for d in docs]
 
 
@@ -56,6 +59,7 @@ async def get_approval(
     oid = _parse_oid(approval_id)
     doc = await db[APPROVALS_COLLECTION].find_one({"_id": oid})
     if not doc:
+        logger.debug("get_approval not found approval_id=%s", approval_id)
         raise HTTPException(status_code=404, detail="Approval not found")
     return _doc_to_approval_response(doc)
 
@@ -77,8 +81,11 @@ async def approve(
     if not doc:
         existing = await db[APPROVALS_COLLECTION].find_one({"_id": oid})
         if not existing:
+            logger.debug("approve not found approval_id=%s", approval_id)
             raise HTTPException(status_code=404, detail="Approval not found")
+        logger.info("approve rejected approval_id=%s already %s", approval_id, existing["status"])
         raise HTTPException(status_code=400, detail=f"Approval already {existing['status']}")
+    logger.info("approve success approval_id=%s", approval_id)
     return _doc_to_approval_response(doc)
 
 
@@ -99,6 +106,9 @@ async def deny(
     if not doc:
         existing = await db[APPROVALS_COLLECTION].find_one({"_id": oid})
         if not existing:
+            logger.debug("deny not found approval_id=%s", approval_id)
             raise HTTPException(status_code=404, detail="Approval not found")
+        logger.info("deny rejected approval_id=%s already %s", approval_id, existing["status"])
         raise HTTPException(status_code=400, detail=f"Approval already {existing['status']}")
+    logger.info("deny success approval_id=%s", approval_id)
     return _doc_to_approval_response(doc)

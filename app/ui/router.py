@@ -1,5 +1,6 @@
 """Simple HTML UI for evaluating actions, policies, and approvals (no JavaScript)."""
 import json
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -14,6 +15,8 @@ from app.db import APPROVALS_COLLECTION, POLICIES_COLLECTION, get_db
 from app.models import Action
 from app.pipeline import run_pipeline
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/ui", tags=["ui"])
 
 templates = Jinja2Templates(directory="app/ui/templates")
@@ -22,6 +25,7 @@ templates = Jinja2Templates(directory="app/ui/templates")
 @router.get("/evaluate")
 async def evaluate_form(request: Request):
     """Render empty form."""
+    logger.debug("ui evaluate form")
     return templates.TemplateResponse(
         "evaluate.html",
         {
@@ -51,6 +55,7 @@ async def evaluate_submit(
     try:
         payload_obj = json.loads(payload or "{}")
     except json.JSONDecodeError as e:
+        logger.warning("ui evaluate invalid payload JSON: %s", e)
         return templates.TemplateResponse(
             "evaluate.html",
             {
@@ -73,8 +78,10 @@ async def evaluate_submit(
         payload=payload_obj,
     )
 
+    logger.info("ui evaluate submit action_id=%s", action_id)
     result = await run_pipeline(db, action)
     result_dict = result.model_dump(mode="json")
+    logger.debug("ui evaluate result action_id=%s decision=%s", action_id, result.decision)
 
     return templates.TemplateResponse(
         "evaluate.html",
@@ -94,6 +101,7 @@ async def evaluate_submit(
 @router.get("/policies")
 async def policies_form(request: Request, db=Depends(get_db)):
     """List existing policies and show create form."""
+    logger.debug("ui policies list")
     cursor = db[POLICIES_COLLECTION].find({}).sort("_id", 1)
     docs = await cursor.to_list(length=None)
     policies: list[dict] = []
@@ -133,6 +141,7 @@ async def create_policy_form(
     try:
         definition_obj = json.loads(definition or "{}")
     except json.JSONDecodeError as e:
+        logger.warning("ui create policy invalid definition JSON: %s", e)
         cursor = db[POLICIES_COLLECTION].find({}).sort("_id", 1)
         docs = await cursor.to_list(length=None)
         policies: list[dict] = []
@@ -167,6 +176,7 @@ async def create_policy_form(
         "created_at": now,
     }
     await db[POLICIES_COLLECTION].insert_one(doc)
+    logger.info("ui create_policy name=%s", name)
 
     return RedirectResponse(url="/ui/policies", status_code=303)
 
@@ -175,9 +185,11 @@ async def create_policy_form(
 async def approvals_page(
     request: Request,
     status: str | None = None,
+    msg: str | None = None,
     db=Depends(get_db),
 ):
     """List approvals with optional status filter."""
+    logger.debug("ui approvals list status=%s", status)
     query = {} if not status or status == "all" else {"status": status}
     cursor = db[APPROVALS_COLLECTION].find(query).sort("created_at", -1)
     docs = await cursor.to_list(length=None)
@@ -199,22 +211,31 @@ async def approvals_page(
             }
         )
 
+    flash_message: str | None = None
+    flash_kind = "info"
+    if msg == "approved":
+        flash_message = "Approval marked as approved."
+        flash_kind = "success"
+    elif msg == "denied":
+        flash_message = "Approval marked as denied."
+        flash_kind = "success"
+    elif msg == "already_resolved":
+        flash_message = "Approval was already resolved."
+        flash_kind = "info"
+    elif msg == "not_found":
+        flash_message = "Approval not found."
+        flash_kind = "error"
+
     return templates.TemplateResponse(
         "approvals.html",
         {
             "request": request,
             "approvals": approvals,
             "status": status or "pending",
+            "flash_message": flash_message,
+            "flash_kind": flash_kind,
         },
     )
-
-
-def _parse_oid_for_ui(approval_id: str) -> ObjectId:
-    try:
-        return ObjectId(approval_id)
-    except InvalidId:
-        # For the UI we just redirect back; no 404 page needed.
-        raise RedirectResponse(url="/ui/approvals", status_code=303)
 
 
 @router.post("/approvals/{approval_id}/approve")
@@ -226,10 +247,11 @@ async def approve_approval(
     try:
         oid = ObjectId(approval_id)
     except InvalidId:
-        return RedirectResponse(url="/ui/approvals", status_code=303)
+        logger.debug("ui approve invalid approval_id=%s", approval_id)
+        return RedirectResponse(url="/ui/approvals?msg=not_found", status_code=303)
 
     now = datetime.now(timezone.utc)
-    await db[APPROVALS_COLLECTION].find_one_and_update(
+    doc = await db[APPROVALS_COLLECTION].find_one_and_update(
         {"_id": oid, "status": "pending"},
         {
             "$set": {
@@ -240,7 +262,14 @@ async def approve_approval(
         },
         return_document=ReturnDocument.AFTER,
     )
-    return RedirectResponse(url="/ui/approvals", status_code=303)
+    if doc is None:
+        existing = await db[APPROVALS_COLLECTION].find_one({"_id": oid})
+        msg = "not_found" if existing is None else "already_resolved"
+        logger.info("ui approve %s approval_id=%s", msg, approval_id)
+        return RedirectResponse(url=f"/ui/approvals?msg={msg}", status_code=303)
+
+    logger.info("ui approve success approval_id=%s", approval_id)
+    return RedirectResponse(url="/ui/approvals?msg=approved", status_code=303)
 
 
 @router.post("/approvals/{approval_id}/deny")
@@ -252,10 +281,11 @@ async def deny_approval(
     try:
         oid = ObjectId(approval_id)
     except InvalidId:
-        return RedirectResponse(url="/ui/approvals", status_code=303)
+        logger.debug("ui deny invalid approval_id=%s", approval_id)
+        return RedirectResponse(url="/ui/approvals?msg=not_found", status_code=303)
 
     now = datetime.now(timezone.utc)
-    await db[APPROVALS_COLLECTION].find_one_and_update(
+    doc = await db[APPROVALS_COLLECTION].find_one_and_update(
         {"_id": oid, "status": "pending"},
         {
             "$set": {
@@ -266,6 +296,13 @@ async def deny_approval(
         },
         return_document=ReturnDocument.AFTER,
     )
-    return RedirectResponse(url="/ui/approvals", status_code=303)
+    if doc is None:
+        existing = await db[APPROVALS_COLLECTION].find_one({"_id": oid})
+        msg = "not_found" if existing is None else "already_resolved"
+        logger.info("ui deny %s approval_id=%s", msg, approval_id)
+        return RedirectResponse(url=f"/ui/approvals?msg={msg}", status_code=303)
+
+    logger.info("ui deny success approval_id=%s", approval_id)
+    return RedirectResponse(url="/ui/approvals?msg=denied", status_code=303)
 
 
